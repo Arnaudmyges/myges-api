@@ -1247,6 +1247,7 @@ def _delete_deliverables(client: MyGES, project: Any, group: Any, upload: _Uploa
                 web.delete_step_file(
                     group.project_group_id, f.psf_name or "",
                     step_number=step.psp_number or 1, deadline=step.psp_limit_date,
+                    step_description=step.psp_desc,
                     begin_upload=f.psf_begin_upload,
                 )  # fmt: skip
                 done.append(f)
@@ -1307,6 +1308,7 @@ def _upload_deliverables(client: MyGES, project: Any, group: Any, upload: _Uploa
                     result = web.upload_step_file(
                         group.project_group_id, path,
                         step_number=step.psp_number or 1, deadline=step.psp_limit_date,
+                        step_description=step.psp_desc,
                         title=upload.title, description=upload.description,
                         progress=functools.partial(_advance, bar, task),
                     )  # fmt: skip

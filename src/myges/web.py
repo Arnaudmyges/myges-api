@@ -109,8 +109,20 @@ def step_tabs(page: str) -> list[StepTab]:
     return tabs
 
 
+PARIS = ZoneInfo("Europe/Paris")
+
+
 def _deadline_text(when: datetime) -> str:
+    """Date limite telle que l'affiche le site, en heure de Paris (l'API la donne en UTC)."""
+    if when.tzinfo is not None:
+        when = when.astimezone(PARIS)
     return f"Date Limite : {when:%d/%m/%Y %Hh%M}"
+
+
+def _step_description(content: str) -> str:
+    """Texte de la description d'un onglet d'étape (entre « Description : » et la date)."""
+    found = re.search(r"Description :(.*?)Date Limite :", _text(content), flags=re.S)
+    return found.group(1).strip() if found else ""
 
 
 @dataclass
@@ -272,18 +284,42 @@ class MyGESWeb:
         return partial
 
     def _select_tab(
-        self, url: str, page: str, state: dict[str, str], number: int, deadline: datetime | None
+        self,
+        url: str,
+        page: str,
+        state: dict[str, str],
+        number: int,
+        deadline: datetime | None,
+        description: str | None = None,
     ) -> tuple[int, str]:
-        """Index et contenu de l'onglet de l'étape ``number`` (départagé par la date limite)."""
+        """Index et contenu de l'onglet de l'étape ``number``.
+
+        Deux étapes de même numéro sont départagées par la date limite, puis, si elles ont
+        aussi la même, par la description (``ProjectStep.psp_desc``).
+        """
         tabs = [t for t in step_tabs(page) if t.number == number]
         if not tabs:
             found = ", ".join(t.label for t in step_tabs(page)) or "aucune"
             raise WebError(f"étape n°{number} absente de la page (étapes : {found})")
-        for tab in tabs:
-            content = self._tab_content(url, page, state, tab.index)
-            if len(tabs) == 1 or deadline is None or _deadline_text(deadline) in _text(content):
-                return tab.index, content
-        raise WebError(f"plusieurs étapes n°{number}, aucune avec cette date limite")
+        if len(tabs) == 1:
+            return tabs[0].index, self._tab_content(url, page, state, tabs[0].index)
+        contents = [(t.index, self._tab_content(url, page, state, t.index)) for t in tabs]
+        if deadline is not None:
+            when = _deadline_text(deadline)
+            dated = [(i, c) for i, c in contents if when in _text(c)]
+            if not dated:
+                raise WebError(f"plusieurs étapes n°{number}, aucune avec la date limite {when}")
+            contents = dated
+        if len(contents) > 1 and description:
+            wanted = _text(description)
+            described = [(i, c) for i, c in contents if _step_description(c) == wanted]
+            if not described:
+                raise WebError(
+                    f"plusieurs étapes n°{number} avec la même date limite, aucune avec "
+                    f"la description « {wanted[:60]} »"
+                )
+            contents = described
+        return contents[0]
 
     def _tab_content(self, url: str, page: str, state: dict[str, str], index: int) -> str:
         tab_id = f"{TABS}:{index}:tab"
@@ -300,7 +336,11 @@ class MyGESWeb:
         return partial.html
 
     def _open_step(
-        self, group_id: int, step_number: int, deadline: datetime | None
+        self,
+        group_id: int,
+        step_number: int,
+        deadline: datetime | None,
+        step_description: str | None = None,
     ) -> tuple[str, dict[str, str], int, str]:
         """Page du groupe ouverte sur l'étape : (url, état JSF, index de l'onglet, contenu)."""
         url = f"{self.base_url}/common/project-group-gestion/{group_id}"
@@ -309,7 +349,7 @@ class MyGESWeb:
         if view is None or FORM not in page:
             raise WebError(f"page de suivi du groupe {group_id} méconnaissable")
         state = {"view": view}
-        index, content = self._select_tab(url, page, state, step_number, deadline)
+        index, content = self._select_tab(url, page, state, step_number, deadline, step_description)
         return url, state, index, content
 
     # ------------------------------------------------------------ Dépôt
@@ -321,13 +361,15 @@ class MyGESWeb:
         *,
         step_number: int,
         deadline: datetime | None = None,
+        step_description: str | None = None,
         title: str | None = None,
         description: str = "",
         progress: Progress | None = None,
     ) -> UploadResult:
         """Dépose ``path`` comme livrable de l'étape ``step_number`` du groupe ``group_id``.
 
-        ``deadline`` (``ProjectStep.psp_limit_date``) départage deux étapes de même numéro.
+        ``deadline`` (``ProjectStep.psp_limit_date``) départage deux étapes de même numéro, et
+        ``step_description`` (``ProjectStep.psp_desc``) deux étapes qui ont aussi la même date.
         Le livrable est visible par l'intervenant et par tout le groupe ; il se supprime avec
         :meth:`delete_step_file`.
         """
@@ -344,7 +386,9 @@ class MyGESWeb:
             raise ValueError("myGES refuse les fichiers de plus de 300 Mo")
         title = (title or path.name).strip()[:TITLE_MAX]
 
-        url, state, index, content = self._open_step(group_id, step_number, deadline)
+        url, state, index, content = self._open_step(
+            group_id, step_number, deadline, step_description
+        )
         button = f"{TABS}:{index}:addStepFileButton"
         if button not in content:
             raise WebError(f"pas de bouton « Ajouter un livrable » sur l'étape n°{step_number}")
@@ -389,20 +433,24 @@ class MyGESWeb:
         *,
         step_number: int,
         deadline: datetime | None = None,
+        step_description: str | None = None,
         begin_upload: datetime | None = None,
     ) -> list[str]:
         """Supprime le livrable ``name`` (``psf_name``) de l'étape, comme le bouton du site.
 
-        ``begin_upload`` (``ProjectStepFile.psf_begin_upload``) départage deux livrables de
-        même nom. Renvoie les messages affichés par le site. L'historique du groupe garde
-        « a supprimé le livrable ».
+        ``deadline`` et ``step_description`` choisissent l'étape comme pour
+        :meth:`upload_step_file`. ``begin_upload`` (``ProjectStepFile.psf_begin_upload``)
+        départage deux livrables de même nom. Renvoie les messages affichés par le site.
+        L'historique du groupe garde « a supprimé le livrable ».
         """
         if not self.allow_writes:
             raise WriteNotAllowedError(
                 "delete_step_file supprime un livrable sur myGES : créer le client avec "
                 "allow_writes=True pour l'autoriser."
             )
-        url, state, index, content = self._open_step(group_id, step_number, deadline)
+        url, state, index, content = self._open_step(
+            group_id, step_number, deadline, step_description
+        )
         tab = {f"{TABS}_activeIndex": str(index)}
         row = self._find_row(url, state, index, content, name, begin_upload)
         delete = re.search(r'<button id="([^"]+:btDelete)"', row)

@@ -59,12 +59,12 @@ def _rows(index: int, rows: list[Row], first: int = 0) -> str:
     return "".join(out)
 
 
-def _tab(index: int, deadline: str, rows: list[Row] | None = None) -> str:
+def _tab(index: int, deadline: str, rows: list[Row] | None = None, desc: str = "Rendu.") -> str:
     rows = rows or []
     table = f"{T}:{index}:j_idt362"
     return (
         f'<div id="{T}:{index}:tab" class="ui-tabs-panel ui-widget-content" role="tabpanel">'
-        f"Description : Rendu. Date Limite : {deadline}"
+        f"Description : <p>{desc}</p> Date Limite : {deadline}"
         f'<div id="{table}" class="ui-datatable"><table><tbody id="{table}_data">'
         f"{_rows(index, rows)}</tbody></table></div>"
         f'<script>PrimeFaces.cw("DataTable","w",{{id:"{table}",paginator:{{rows:5,'
@@ -295,6 +295,92 @@ def test_upload_guards(report: Path, tmp_path: Path) -> None:
         ):
             web.upload_step_file(GROUP, report, step_number=3)
     assert site.chunks == []
+
+
+# Trois onglets « Etape n°1 » : deux le même soir (23h59 à Paris), un la semaine suivante.
+SAME_NUMBER = [
+    ("06/12/2026 23h59", "-- Livraison finale : les scripts sont à déposer sur MyGes"),
+    ("06/12/2026 23h59", "Dépôt final"),
+    ("13/12/2026 23h59", "Rendu."),
+]
+
+
+class SameNumberSite(FakeSite):
+    """Page dont toutes les étapes portent le n°1, comme le renvoie parfois myGES."""
+
+    def page(self, request: httpx.Request) -> httpx.Response:
+        self.view += 1
+        links = "".join(
+            f'<li role="tab"><a href="#{T}:{i}:tab"><span>Etape n°1</span></a></li>'
+            for i in range(len(SAME_NUMBER))
+        )
+        hidden = "".join(
+            f'<div id="{T}:{i}:tab" class="ui-tabs-panel ui-helper-hidden" role="tabpanel"></div>'
+            for i in range(1, len(SAME_NUMBER))
+        )
+        deadline, desc = SAME_NUMBER[0]
+        return httpx.Response(200, text=(
+            f'<html><body><form id="projectGroupGestionForm"><ul>{links}</ul>'
+            f"{_tab(0, deadline, desc=desc)}{hidden}"
+            '<input type="hidden" name="javax.faces.ViewState" id="javax.faces.ViewState" '
+            f'value="v{self.view}" /></form></body></html>'
+        ))  # fmt: skip
+
+    def jsf(self, request: httpx.Request) -> httpx.Response:
+        form = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
+        if form["javax.faces.source"] == T:
+            index = int(form[f"{T}_tabindex"])
+            deadline, desc = SAME_NUMBER[index]
+            self.ajax.append(form)
+            return _partial({T: _tab(index, deadline, desc=desc)})
+        return super().jsf(request)
+
+
+@pytest.mark.parametrize(
+    ("deadline", "description", "index"),
+    [
+        # L'API donne la date limite en UTC ; la page l'affiche en heure de Paris.
+        (datetime(2026, 12, 6, 22, 59, tzinfo=timezone.utc), "Dépôt final", 1),
+        (datetime(2026, 12, 6, 22, 59, tzinfo=timezone.utc), "<p>-- Livraison finale :  les "
+         "scripts sont à déposer sur MyGes</p>", 0),
+        (datetime(2026, 12, 13, 23, 59, tzinfo=ZoneInfo("Europe/Paris")), None, 2),
+    ],
+)  # fmt: skip
+def test_upload_picks_tab_among_same_number(
+    report: Path, deadline: datetime, description: str | None, index: int
+) -> None:
+    site = SameNumberSite()
+    site.logged_in = True
+    with respx.mock(assert_all_called=False) as router:
+        site.install(router)
+        with MyGESWeb("jdupont", "secret", allow_writes=True) as web:
+            web.upload_step_file(
+                GROUP, report, step_number=1, deadline=deadline, step_description=description
+            )
+    add = next(a for a in site.ajax if a["javax.faces.source"].endswith("addStepFileButton"))
+    assert add["javax.faces.source"] == f"{T}:{index}:addStepFileButton"
+
+
+@pytest.mark.parametrize(
+    ("deadline", "description", "error"),
+    [
+        (datetime(2026, 12, 20, 22, 59, tzinfo=timezone.utc), None, "20/12/2026 23h59"),
+        (datetime(2026, 12, 6, 22, 59, tzinfo=timezone.utc), "Autre chose", "Autre chose"),
+    ],
+)
+def test_upload_same_number_no_match(
+    report: Path, deadline: datetime, description: str | None, error: str
+) -> None:
+    site = SameNumberSite()
+    site.logged_in = True
+    with respx.mock(assert_all_called=False) as router:
+        site.install(router)
+        web = MyGESWeb("jdupont", "secret", allow_writes=True)
+        with web, pytest.raises(WebError, match=error):
+            web.upload_step_file(
+                GROUP, report, step_number=1, deadline=deadline, step_description=description
+            )
+    assert site.chunks == []  # rien envoyé
 
 
 def test_step_tabs() -> None:
