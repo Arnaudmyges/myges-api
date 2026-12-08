@@ -185,6 +185,14 @@ async def test_news_and_projects(home: Path) -> None:
     assert found[0]["news_id"] == 4001
     assert item["text"] == "Contenu de l'actualité."
     assert projects[0]["name"] == "Mise en place d'un cluster Proxmox"
+    # date_presentation est l'heure de Paris envoyée comme de l'UTC : 14h15, pas 15h15.
+    assert projects[0]["presentation"] == "2026-12-08T14:15+01:00"
+    assert [(g["time"], g["group"], g["mine"]) for g in projects[0]["planning"]] == [
+        ("2026-12-08T14:00+01:00", "Groupe 2", False),
+        ("2026-12-08T14:15+01:00", "Groupe 1", True),
+    ]
+    assert projects[0]["planning"][1]["members"] == ["Camille EXEMPLE"]
+    assert projects[0]["planning_pdf"].endswith("/project-presentation-view/pdf/24001")
     assert projects[0]["deliverables"] == [
         {
             "id": 88001,

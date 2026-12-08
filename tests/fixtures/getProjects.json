@@ -44,7 +44,7 @@
         {
           "links": [],
           "group_name": "Groupe 1",
-          "date_presentation": null,
+          "date_presentation": 1796739300000,
           "project_group_id": 520001,
           "project_id": 24001,
           "subject_id": 35001,
@@ -66,7 +66,7 @@
         {
           "links": [],
           "group_name": "Groupe 2",
-          "date_presentation": null,
+          "date_presentation": 1796738400000,
           "project_group_id": 520002,
           "project_id": 24001,
           "subject_id": 35001,

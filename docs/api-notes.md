@@ -44,6 +44,12 @@ réécrire l'ancienne.
 - Champs pouvant valoir `null` alors qu'on les voit presque toujours remplis : `rooms`
   (cours à distance), `steps`, `project_files`, `project_group_logs`, `psp_limit_date`. Repérés
   en validant les trois années disponibles (2024 à 2026), pas une seule.
+- `groups[].date_presentation` (horaire de soutenance) est l'heure de Paris envoyée comme
+  de l'UTC : un passage à 14h00 arrive en `…T14:00Z`. Vérifié le 08/12/2026 contre le planning
+  PDF du site et l'emploi du temps (premier groupe à 14h00, début du cours). Les autres
+  instants (`psp_limit_date`, cours…) sont de vrais instants UTC. Chaque projet renvoie
+  l'horaire de **tous** les groupes : c'est le planning de passage, que le site publie aussi en
+  PDF sur `myges.fr/documents/student/project-presentation-view/pdf/{project_id}` (session CAS).
 - CORS : l'API renvoie l'origine appelante pour les `GET`, d'où le « Try it out » fonctionnel
   dans la doc Swagger.
 

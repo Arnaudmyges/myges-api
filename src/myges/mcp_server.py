@@ -163,11 +163,21 @@ def _project_entry(p: Any, uid: int) -> dict[str, Any]:
         "name": p.name.strip(),
         "course": p.course_name,
         "my_group": group.group_name if group else None,
-        "members": [
-            f"{s.firstname or ''} {s.name or ''}".strip()
-            for s in (group.project_group_students or [] if group else [])
-        ],
+        "members": cli._group_members(group) if group else [],
         "presentation": _iso(group.date_presentation) if group else None,
+        "presentation_duration_min": p.project_presentation_duration or None,
+        "planning": [
+            {
+                "time": _iso(g.date_presentation),
+                "group": g.group_name,
+                "members": cli._group_members(g),
+                "mine": g is group,
+            }
+            for g in cli._presentation_planning(p)
+        ],
+        "planning_pdf": (
+            cli.PLANNING_PDF_URL.format(p.project_id) if cli._presentation_planning(p) else None
+        ),
         "subject_validated": group.subject_validated if group else None,
         "teacher_comment": cli._html_to_text(group.teacher_comment or "") if group else None,
         "next_deadline": _iso(cli._next_deadline(p, now)),
@@ -514,7 +524,9 @@ def build_server(remote: bool = False, **auth: Any) -> MCPServer:
     def projects(year: int | None = None) -> list[dict[str, Any]]:
         """Projets de groupe de l'année : groupe de l'utilisateur et ses membres, étapes
         avec consignes et échéances, pièces jointes et livrables déposés par le groupe
-        (`download_project_files`, `upload_deliverable`, `delete_deliverable`)."""
+        (`download_project_files`, `upload_deliverable`, `delete_deliverable`).
+        `planning` : ordre de passage de tous les groupes aux soutenances (vide tant que
+        l'intervenant n'a rien planifié), `mine` marquant celui de l'utilisateur."""
         with _session() as client:
             items = client.projects(year)
             uid = client.profile().uid

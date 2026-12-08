@@ -1192,6 +1192,22 @@ def _my_group(project: Any, uid: int) -> Any:
     )  # fmt: skip
 
 
+PLANNING_PDF_URL = "https://myges.fr/documents/student/project-presentation-view/pdf/{}"
+
+
+def _group_members(group: Any) -> list[str]:
+    return [
+        f"{st.firstname or ''} {st.name or ''}".strip() for st in group.project_group_students or []
+    ]
+
+
+def _presentation_planning(project: Any) -> list[Any]:
+    """Groupes qui ont un horaire de soutenance, dans l'ordre de passage (vide si
+    l'intervenant n'a encore rien planifié)."""
+    planned = [g for g in project.groups or [] if g.date_presentation]
+    return sorted(planned, key=lambda g: g.date_presentation)
+
+
 def _next_deadline(project: Any, now: datetime) -> datetime | None:
     dates = [s.psp_limit_date for s in project.steps or [] if s.psp_limit_date]
     upcoming = [d for d in dates if d >= now]
@@ -1288,6 +1304,19 @@ def _inspect_project(
         )
         if group.teacher_comment:
             console.print(f"Commentaire de l'intervenant : {_html_to_text(group.teacher_comment)}")
+    planning = _presentation_planning(project)
+    if planning:
+        duration = project.project_presentation_duration
+        console.print(
+            "\n[bold]Planning des soutenances[/]"
+            + (f" [dim]({duration} min par groupe)[/]" if duration else "")
+        )
+        for g in planning:
+            line = (
+                f"  {_fmt_dt(g.date_presentation)}  {g.group_name} — {', '.join(_group_members(g))}"
+            )
+            console.print(f"[bold]{escape(line)}[/]" if g is group else escape(line))
+        console.print(f"  [dim]PDF : {PLANNING_PDF_URL.format(project.project_id)}[/]")
     for step in sorted(
         project.steps or [], key=lambda st: st.psp_limit_date or datetime.max.replace(tzinfo=_TZ)
     ):

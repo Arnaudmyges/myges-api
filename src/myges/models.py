@@ -3,7 +3,8 @@
 Ils suivent ``openapi/myges.yaml`` champ pour champ, avec deux conversions :
 
 - les instants en millisecondes epoch deviennent des ``datetime`` UTC (et
-  redeviennent des millisecondes avec ``model_dump(mode="json")``) ;
+  redeviennent des millisecondes avec ``model_dump(mode="json")``) ; sauf
+  ``date_presentation`` (:data:`ParisWallClock`), heure de Paris codée comme de l'UTC ;
 - ``_links`` (HAL) est exposé sous le nom ``hal_links``.
 
 Les champs inconnus sont conservés (``extra="allow"``) et visibles dans
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Annotated, Any, Generic, TypeVar
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PlainSerializer
 
@@ -33,6 +35,31 @@ Timestamp = Annotated[
     BeforeValidator(_from_millis),
     PlainSerializer(_to_millis, return_type=int, when_used="json"),
 ]
+
+
+PARIS = ZoneInfo("Europe/Paris")
+
+
+def _from_paris_wall_millis(value: Any) -> Any:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        wall = datetime.fromtimestamp(value / 1000, tz=timezone.utc)
+        return wall.replace(tzinfo=PARIS)
+    return value
+
+
+def _to_paris_wall_millis(value: datetime) -> int:
+    wall = value.astimezone(PARIS).replace(tzinfo=timezone.utc)
+    return int(wall.timestamp() * 1000)
+
+
+ParisWallClock = Annotated[
+    datetime,
+    BeforeValidator(_from_paris_wall_millis),
+    PlainSerializer(_to_paris_wall_millis, return_type=int, when_used="json"),
+]
+"""Heure de Paris envoyée comme si c'était de l'UTC : 14h00 saisi par l'intervenant
+arrive en ``…T14:00Z``. C'est le cas de ``date_presentation`` : le planning PDF du site
+et l'emploi du temps placent le premier passage à 14h00, l'API à 14h00 UTC (15h00)."""
 
 
 def _parse_decimal(value: str | float | None) -> float | None:
@@ -433,7 +460,7 @@ class ProjectGroup(_Linked):
     subject_id: int | None = None
     group_name: str | None = None
     subject_validated: bool | None = None
-    date_presentation: Timestamp | None = None
+    date_presentation: ParisWallClock | None = None
     teacher_comment: str | None = None
     teacher_intern_comment: str | None = None
     project_group_students: list[ProjectGroupStudent] | None = None

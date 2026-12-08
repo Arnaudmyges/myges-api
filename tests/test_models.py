@@ -121,3 +121,13 @@ def test_validation_errors_never_echo_personal_data() -> None:
     with pytest.raises(ValidationError) as listed:
         _parse_list(m.Course, "SECRET-pas-une-liste")
     assert "SECRET" not in str(listed.value)
+
+
+def test_presentation_is_paris_wall_clock() -> None:
+    """L'API envoie l'heure de soutenance saisie à Paris comme si c'était de l'UTC."""
+    from datetime import datetime
+
+    raw = fixture("getProject")["result"]["groups"][0]
+    group = m.ProjectGroup.model_validate(raw)
+    assert group.date_presentation == datetime(2026, 12, 8, 14, 15, tzinfo=m.PARIS)
+    assert group.model_dump(mode="json")["date_presentation"] == raw["date_presentation"]

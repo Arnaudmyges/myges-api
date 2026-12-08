@@ -97,7 +97,7 @@ préférer le nom dans les scripts.
 
 ```bash
 myges projects                              # mon groupe et la prochaine échéance
-myges projects --inspect 24134              # (id ou nom) groupe, membres, consignes, pièces jointes, chat
+myges projects --inspect 24134              # (id ou nom) groupe, membres, consignes, pièces jointes, planning des soutenances, chat
 myges projects --inspect proxmox --download # + pièces jointes, et livrables du groupe dans Livrables/
 myges projects --inspect proxmox -m "Dispo jeudi pour la démo ?"   # poster dans le chat du groupe
 myges projects --inspect proxmox --upload dossier.pdf --upload configs.tar.gz  # déposer des livrables

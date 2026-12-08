@@ -337,6 +337,11 @@ def test_project_inspect_and_download(home: Path, tmp_path: Path) -> None:
         )
     assert result.exit_code == 0, result.output
     assert "Mon groupe : Groupe 1 — Camille EXEMPLE" in result.output
+    assert "Soutenance : 08/12/2026 14:15" in result.output
+    planning = result.output.split("Planning des soutenances", 1)[1]
+    assert planning.index("08/12/2026 14:00  Groupe 2") < planning.index(
+        "08/12/2026 14:15  Groupe 1 — Camille EXEMPLE"
+    )
     assert "Rendu final" in result.output
     assert "Dépôt du rapport." in result.output
     assert "déposé : rapport.pdf" in result.output  # rendu déjà déposé par le groupe
