@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
@@ -413,6 +413,26 @@ def _with_hash(md5: str) -> dict[str, Any]:
     return project
 
 
+# Échéance de l'étape 1 du fixture (« Rendu final ») : sans `--step`, le dépôt vise la
+# prochaine échéance. Les tests se placent donc avant elle, quelle que soit la date du jour.
+DEADLINE = datetime.fromtimestamp(
+    fixture("getProject")["result"]["steps"][0]["psp_limit_date"] / 1000, timezone.utc
+)
+
+
+@pytest.fixture
+def before_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = DEADLINE - timedelta(days=3)
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> Frozen:  # type: ignore[override]
+            return cls.fromtimestamp(now.timestamp(), tz=tz or timezone.utc)
+
+    monkeypatch.setattr("myges.cli.datetime", Frozen)
+
+
+@pytest.mark.usefixtures("before_deadline")
 def test_cli_upload(home: Path, report: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MYGES_PASSWORD", "secret")
     site = FakeSite()
@@ -432,6 +452,7 @@ def test_cli_upload(home: Path, report: Path, monkeypatch: pytest.MonkeyPatch) -
     assert site.uploaded() == report.read_bytes()
 
 
+@pytest.mark.usefixtures("before_deadline")
 def test_cli_upload_not_visible_and_declined(
     home: Path, report: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -509,6 +530,7 @@ def _without_files() -> dict[str, Any]:
     return project
 
 
+@pytest.mark.usefixtures("before_deadline")
 def test_cli_delete_then_upload(home: Path, report: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MYGES_PASSWORD", "secret")
     site = FakeSite(rows=[("rapport.pdf", _shown(FIXTURE_BEGIN))])
