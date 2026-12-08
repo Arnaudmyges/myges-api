@@ -5,9 +5,13 @@
 - les **nouveaux supports de cours**, vérifiés toutes les 5 minutes ;
 - les nouvelles notes, notes d'examen et moyennes modifiées ;
 - les nouvelles absences ;
-- les cours ajoutés, déplacés ou annulés dans les 14 prochains jours.
+- les cours ajoutés, déplacés ou annulés dans les 14 prochains jours ;
+- les **documents de l'école** ajoutés ou mis à jour (page « Documents » de myges.fr :
+  calendriers, tableaux des partiels, électifs, règlements…). Il faut pour ça le mot de
+  passe enregistré (`myges login --save-password`) : cette page n'existe que sur le site web.
+  Au changement de semestre, une seule alerte annonce la nouvelle période.
 
-Notes, absences et agenda sont vérifiés toutes les 30 minutes : c'est ce qui permet de
+Notes, absences, agenda et documents sont vérifiés toutes les 30 minutes : c'est ce qui permet de
 surveiller les supports de près sans surcharger myGES.
 
 Le premier passage enregistre seulement l'état actuel.

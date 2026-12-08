@@ -1,6 +1,14 @@
 """Session sur le site ``myges.fr`` (JSF + CAS), pour ce que l'API mobile ne fait pas.
 
-Usage : **déposer et supprimer un livrable** sur une étape de projet. L'API
+Usages : **lire les documents de l'école** (page « Documents » : calendriers, règlements,
+électifs, partiels…) et **déposer ou supprimer un livrable** sur une étape de projet.
+
+Documents : le tableau de la page liste des liens directs ``ges-dl.kordis.fr/private/<jeton>``
+(jeton stable d'une session à l'autre) ; ``ges-dl`` est un autre service du même CAS, la
+session déjà ouverte suffit. Le menu « Documents de » change de période par une requête JSF
+partielle qui ne renvoie que le tableau.
+
+Livrables : L'API
 ``api.kordis.fr`` n'a aucune route d'envoi (voir ``docs/api-notes.md``, 2026-11-10) ; le site
 le fait en trois temps, reproduits ici tels que les fait le navigateur :
 
@@ -29,7 +37,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -48,6 +56,10 @@ WIDGET = f"{FORM}:projectGroupGestionWidget"
 TABS = f"{WIDGET}:tabListStep"
 PANEL = f"{WIDGET}:panelAddStepFile"
 TITLE_FIELD = f"{WIDGET}:projectStepFileTitle"
+DOCUMENTS_PATH = "/common/student-documents"
+DOCUMENTS_FORM = "documentForm"
+# Hôtes des fichiers du site : jamais d'envoi de la session ailleurs.
+DOWNLOAD_HOSTS = ("myges.fr", "ges-dl.kordis.fr")
 DESC_FIELD = f"{WIDGET}:projectStepFileDesc"
 
 # encodeURI de JavaScript : ce qui reste tel quel dans Content-Disposition.
@@ -67,6 +79,48 @@ class StepTab:
     index: int
     number: int | None
     label: str
+
+
+@dataclass(frozen=True)
+class DocumentPeriod:
+    """Entrée du menu « Documents de » (année, classe, semestre)."""
+
+    value: str
+    label: str
+    selected: bool = False
+
+
+@dataclass(frozen=True)
+class SchoolDocument:
+    """Ligne du tableau « Documents annuels »."""
+
+    category: str
+    title: str
+    updated: datetime | None  # heure de Paris
+    url: str  # https://ges-dl.kordis.fr/private/<jeton>
+
+    @property
+    def doc_id(self) -> str:
+        """Jeton du lien : stable d'une session à l'autre, propre à chaque fichier."""
+        return self.url.rstrip("/").rsplit("/", 1)[-1]
+
+
+@dataclass(frozen=True)
+class SchoolCertificate:
+    """Lien « Télécharger mon certificat de scolarité … »."""
+
+    label: str
+    url: str
+
+
+@dataclass(frozen=True)
+class DocumentsPage:
+    """Page « Documents » pour une période."""
+
+    period: DocumentPeriod | None
+    periods: list[DocumentPeriod]
+    documents: list[SchoolDocument]
+    certificates: list[SchoolCertificate]
 
 
 @dataclass(frozen=True)
@@ -95,6 +149,83 @@ def _text(fragment: str) -> str:
 def _view_state(page: str) -> str | None:
     found = re.search(r'name="javax\.faces\.ViewState"[^>]*value="([^"]*)"', page)
     return html.unescape(found.group(1)) if found else None
+
+
+def _documents_table_id(page: str) -> str | None:
+    found = re.search(r'<tbody id="([^"]*yearDocumentsTable)_data"', page)
+    return found.group(1) if found else None
+
+
+def _period_select_id(page: str) -> str | None:
+    found = re.search(r'<select id="([^"]*periodSelect)_input"', page)
+    return found.group(1) if found else None
+
+
+def document_periods(page: str) -> list[DocumentPeriod]:
+    """Périodes du menu « Documents de », la plus récente d'abord (ordre du site)."""
+    select = re.search(r'<select id="[^"]*periodSelect_input".*?</select>', page, flags=re.S)
+    if select is None:
+        return []
+    return [
+        DocumentPeriod(html.unescape(value), _text(label), "selected" in attrs)
+        for value, attrs, label in re.findall(
+            r'<option value="([^"]*)"([^>]*)>(.*?)(?=<option|</select>)', select.group(0), re.S
+        )
+    ]
+
+
+def _paris_time(text: str) -> datetime | None:
+    found = re.search(r"(\d{2})/(\d{2})/(\d{4})\s+(\d{2})h(\d{2})", text)
+    if found is None:
+        return None
+    day, month, year, hour, minute = map(int, found.groups())
+    return datetime(year, month, day, hour, minute, tzinfo=PARIS)
+
+
+def school_documents(fragment: str) -> list[SchoolDocument]:
+    """Documents du tableau « Documents annuels » (page entière ou réponse partielle)."""
+    body = re.search(r'<tbody id="[^"]*yearDocumentsTable_data".*?</tbody>', fragment, re.S)
+    if body is None:
+        return []
+    found = []
+    for row in re.findall(r'<tr data-ri="\d+".*?</tr>', body.group(0), flags=re.S):
+        cells = re.findall(r'<td role="gridcell"[^>]*>(.*?)</td>', row, flags=re.S)
+        link = re.search(r'<a href="([^"]+)"[^>]*>(.*?)</a>', cells[2] if len(cells) > 2 else "",
+                         flags=re.S)  # fmt: skip
+        if link is None:
+            continue
+        found.append(
+            SchoolDocument(
+                category=_text(cells[0]),
+                title=_text(link.group(2)),
+                updated=_paris_time(_text(cells[1])),
+                url=html.unescape(link.group(1)),
+            )
+        )
+    return found
+
+
+def school_certificates(page: str) -> list[SchoolCertificate]:
+    """Certificats de scolarité téléchargeables sur la page (ceux d'avant 2025-2026 ; les
+    suivants sont sur un autre site, Skolae)."""
+    return [
+        SchoolCertificate(_text(label), urljoin(WEB_URL, html.unescape(href)))
+        for href, label in re.findall(
+            r'<a href="(/documents/student/[^"]*certificate[^"]*)"[^>]*>(.*?)</a>', page, re.S
+        )
+    ]
+
+
+def _filename(response: httpx.Response) -> str | None:
+    """Nom de fichier de ``Content-Disposition`` (forme RFC 5987 comprise)."""
+    header = response.headers.get("content-disposition", "")
+    encoded = re.search(r"filename\*\s*=\s*[\w-]+'[^']*'([^;]+)", header)
+    if encoded:
+        return unquote(encoded.group(1).strip().strip('"'))
+    plain = re.search(r'filename\s*=\s*"([^"]*)"|filename\s*=\s*([^;]+)', header)
+    if plain:
+        return (plain.group(1) or plain.group(2) or "").strip() or None
+    return None
 
 
 def step_tabs(page: str) -> list[StepTab]:
@@ -252,15 +383,69 @@ class MyGESWeb:
             raise WebError(f"{response.status_code} sur {response.url.path}")
         return response
 
+    # ------------------------------------------------------------ Documents
+
+    def documents(self, period: str | None = None) -> DocumentsPage:
+        """Page « Documents » : la période affichée par défaut (la plus récente), ou celle
+        dont ``period`` est la valeur (voir :attr:`DocumentPeriod.value`)."""
+        url = f"{self.base_url}{DOCUMENTS_PATH}"
+        page = self.get_page(DOCUMENTS_PATH).text
+        periods = document_periods(page)
+        current = next((p for p in periods if p.selected), periods[0] if periods else None)
+        table = page
+        if period is not None and (current is None or period != current.value):
+            chosen = next((p for p in periods if p.value == period), None)
+            select, table_id, view = (
+                _period_select_id(page),
+                _documents_table_id(page),
+                (_view_state(page)),
+            )
+            if chosen is None:
+                raise WebError(f"période inconnue : {period}")
+            if not (select and table_id and view):
+                raise WebError("page des documents méconnaissable (menu ou tableau absent)")
+            partial = self._ajax(
+                url, {"view": view}, select, form=DOCUMENTS_FORM, render=table_id,
+                **{"javax.faces.behavior.event": "valueChange",
+                   "javax.faces.partial.event": "change", f"{select}_input": chosen.value},
+            )  # fmt: skip
+            table, current = partial.updates.get(table_id, partial.html), chosen
+        elif _documents_table_id(page) is None:
+            raise WebError("page des documents méconnaissable (tableau absent)")
+        return DocumentsPage(current, periods, school_documents(table), school_certificates(page))
+
+    def download(self, url: str) -> tuple[str | None, bytes]:
+        """Fichier d'un lien du site (document, certificat) : (nom donné par le serveur,
+        contenu). ``ges-dl`` passe par le CAS : la session ouverte suffit, sinon on se
+        connecte au passage."""
+        host = urlsplit(url).hostname or ""
+        allowed = any(host == h or host.endswith(f".{h}") for h in DOWNLOAD_HOSTS)
+        if urlsplit(url).scheme != "https" or not allowed:
+            raise WebError(f"lien hors du site myGES : {url}")
+        response = self._http.get(url)
+        if self._is_login_page(response):
+            response = self._login(response)  # le CAS renvoie vers le fichier demandé
+            if self._is_login_page(response) or "text/html" in response.headers.get(
+                "content-type", ""
+            ):
+                response = self._http.get(url)
+        if response.status_code >= 400:
+            raise WebError(f"{response.status_code} sur {response.url.path}")
+        if self._is_login_page(response):
+            raise WebError("connexion CAS acceptée mais fichier inaccessible")
+        return _filename(response), response.content
+
     # ------------------------------------------------------------ JSF
 
-    def _ajax(self, url: str, state: dict[str, str], source: str, **fields: str) -> _Partial:
+    def _ajax(
+        self, url: str, state: dict[str, str], source: str, *, form: str = FORM, **fields: str
+    ) -> _Partial:
         """Requête JSF partielle (PrimeFaces), avec le ViewState courant de la vue."""
         data = {
             "javax.faces.partial.ajax": "true",
             "javax.faces.source": source,
             "javax.faces.partial.execute": fields.pop("execute", source),
-            FORM: FORM,
+            form: form,
             "javax.faces.ViewState": state["view"],
         }
         if "render" in fields:

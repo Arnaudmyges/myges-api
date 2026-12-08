@@ -689,6 +689,219 @@ def files(
     console.print(f"{fetched} téléchargé(s), {skipped} déjà présent(s), dans {where}.")
 
 
+# ---------------------------------------------------------------- Documents de l'école
+
+
+def _find_period(periods: Sequence[Any], ref: str) -> Any:
+    """Période désignée par son rang (1 = la plus récente), sa valeur ou des mots de son
+    libellé (« 2025-2026 semestre 3 »). ``ValueError`` (message lisible) sinon."""
+    ref = ref.strip()
+    if ref.isdigit() and 1 <= int(ref) <= len(periods):
+        return periods[int(ref) - 1]
+    exact = [p for p in periods if p.value == ref]
+    words = _fold(ref).split()
+    matches = exact or [p for p in periods if all(w in _fold(p.label) for w in words)]
+    if len(matches) == 1:
+        return matches[0]
+    listing = "\n".join(f"  {n}. {p.label}" for n, p in enumerate(periods, 1))
+    if not matches:
+        raise ValueError(f"aucune période ne correspond à « {ref} ». Périodes :\n{listing}")
+    raise ValueError(f"« {ref} » est ambigu. Périodes :\n{listing}")
+
+
+def _document_matches(text: str, query: str | None) -> bool:
+    return not query or all(w in _fold(text) for w in _fold(query).split())
+
+
+def _certificate_name(label: str) -> str:
+    """« Télécharger mon certificat de scolarité 2024-2025 » → « Certificat de scolarité
+    2024-2025 »."""
+    name = re.sub(r"^\s*t[ée]l[ée]charger\s+(mon|mes)\s+", "", label, flags=re.I).strip()
+    return name[:1].upper() + name[1:] if name else "Certificat"
+
+
+def _school_targets(page: Any, query: str | None) -> list[tuple[Path, Any, datetime | None]]:
+    """(chemin relatif sans extension, lien, date de mise à jour) des fichiers à prendre :
+    DOSSIER/<catégorie>/<intitulé>, et DOSSIER/Certificats/ pour les certificats."""
+    targets: list[tuple[Path, Any, datetime | None]] = [
+        (Path(_safe_name(d.category.title())) / _safe_name(d.title), d.url, d.updated)
+        for d in page.documents
+        if _document_matches(f"{d.category} {d.title}", query)
+    ]
+    targets += [
+        (Path("Certificats") / _safe_name(_certificate_name(c.label)), c.url, None)
+        for c in page.certificates
+        if _document_matches(c.label, query)
+    ]
+    return targets
+
+
+def _present(stem: Path) -> Path | None:
+    """Fichier déjà téléchargé sous ce nom (l'extension vient du serveur)."""
+    if not stem.parent.is_dir():
+        return None
+    return next(
+        (
+            f for f in stem.parent.iterdir()
+            if f.is_file() and f.stem == stem.name and f.suffix != ".part"
+        ),
+        None,
+    )  # fmt: skip
+
+
+def _save_school_files(
+    web: Any, targets: Sequence[tuple[Path, str, datetime | None]], root: Path
+) -> tuple[list[Path], int]:
+    """Télécharge ce qui manque (ou a été mis à jour depuis) ; renvoie (écrits, gardés).
+
+    Le fichier prend la date de mise à jour affichée par le site : un document republié
+    plus tard est repris au passage suivant."""
+    saved: list[Path] = []
+    kept = 0
+    for relative, url, updated in targets:
+        stem = root / relative
+        existing = _present(stem)
+        if existing is not None and (
+            updated is None or existing.stat().st_mtime >= updated.timestamp()
+        ):
+            kept += 1
+            continue
+        name, content = web.download(url)
+        suffix = Path(name).suffix if name else ""
+        if not suffix and content.startswith(b"%PDF"):
+            suffix = ".pdf"
+        dest = stem.with_name(stem.name + suffix)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(dest.name + ".part")
+        tmp.write_bytes(content)
+        tmp.replace(dest)
+        if existing is not None and existing != dest:
+            existing.unlink(missing_ok=True)
+        if updated is not None:
+            os.utime(dest, (updated.timestamp(), updated.timestamp()))
+        saved.append(dest)
+    return saved, kept
+
+
+def _document_json(page: Any, query: str | None) -> dict[str, Any]:
+    return {
+        "period": page.period.label if page.period else None,
+        "periods": [
+            {"rank": n, "label": p.label, "value": p.value} for n, p in enumerate(page.periods, 1)
+        ],
+        "documents": [
+            {
+                "category": d.category,
+                "title": d.title,
+                "updated": d.updated.isoformat(timespec="minutes") if d.updated else None,
+                "url": d.url,
+                "id": d.doc_id,
+            }
+            for d in page.documents
+            if _document_matches(f"{d.category} {d.title}", query)
+        ],
+        "certificates": [
+            {"title": _certificate_name(c.label), "url": c.url}
+            for c in page.certificates
+            if _document_matches(c.label, query)
+        ],
+    }
+
+
+@app.command()
+def documents(
+    query: Annotated[
+        str | None,
+        typer.Argument(
+            metavar="[RECHERCHE]",
+            help="Mots cherchés dans la catégorie et l'intitulé (ex. partiels, règlement).",
+        ),
+    ] = None,
+    period: Annotated[
+        str | None,
+        typer.Option(
+            "--period",
+            "-p",
+            help="Période : rang dans `--periods` (1 = la plus récente) ou mots du libellé "
+            "(ex. « 2025-2026 semestre 3 »). Défaut : la plus récente.",
+        ),
+    ] = None,
+    periods: Annotated[
+        bool, typer.Option("--periods", help="Lister les périodes disponibles.")
+    ] = False,
+    download: Annotated[
+        Path | None,
+        typer.Option(
+            "--download",
+            "-d",
+            metavar="[DOSSIER]",
+            help="Télécharger (un sous-dossier par catégorie). Sans dossier : dossier courant.",
+        ),
+    ] = None,
+    json_: JsonOpt = False,
+) -> None:
+    """Documents de l'école : calendriers, règlements, électifs, partiels, certificat de
+    scolarité… (page « Documents » de myges.fr).
+
+    Passe par le site web, qui demande le mot de passe (`myges login --save-password` pour
+    ne pas le retaper). Avec `--download`, les fichiers déjà présents et à jour sont
+    ignorés : relancer la commande ne prend que les nouveaux.
+    """
+    from .web import MyGESWeb
+
+    username = _web_username()
+    password = _current_password() or typer.prompt("Mot de passe myGES", hide_input=True)
+    try:
+        with MyGESWeb(username, password) as web:
+            page = web.documents()
+            if period is not None:
+                try:
+                    chosen = _find_period(page.periods, period)
+                except ValueError as exc:
+                    err.print(f"[red]{escape(str(exc))}[/]")
+                    raise typer.Exit(2) from None
+                page = web.documents(chosen.value)
+            if periods:
+                if json_:
+                    return _dump(_document_json(page, query)["periods"])
+                for n, p in enumerate(page.periods, 1):
+                    mark = " [green]← affichée[/]" if page.period and p == page.period else ""
+                    console.print(f"{n:>3}. {escape(p.label)}{mark}")
+                return None
+            if download is None:
+                if json_:
+                    return _dump(_document_json(page, query))
+                shown = [d for d in page.documents
+                         if _document_matches(f"{d.category} {d.title}", query)]  # fmt: skip
+                _table(
+                    f"Documents · {page.period.label if page.period else '?'}",
+                    shown,
+                    [
+                        ("Catégorie", lambda d: d.category),
+                        ("Mis à jour", lambda d: _fmt_dt(d.updated, "%d/%m/%Y")),
+                        ("Intitulé", lambda d: d.title),
+                    ],
+                )
+                for c in page.certificates:
+                    if _document_matches(c.label, query):
+                        console.print(f"📜 {escape(_certificate_name(c.label))}")
+                if not query:
+                    console.print(
+                        "[dim]Certificats de scolarité 2025-2026 et après : sur Skolae "
+                        "(bouton de la page Documents de myges.fr).[/]"
+                    )
+                return None
+            root = download.expanduser()
+            saved, kept = _save_school_files(web, _school_targets(page, query), root)
+    except (MyGESError, httpx.HTTPError) as exc:
+        err.print(f"[red]Erreur :[/] {escape(str(exc))}")
+        raise typer.Exit(1) from exc
+    for path in saved:
+        console.print(f"[green]↓[/] {path}")
+    console.print(f"{len(saved)} téléchargé(s), {kept} déjà présent(s), dans {root.resolve()}.")
+    return None
+
+
 @app.command()
 def syllabus(course: CourseArg, year: YearOpt = None, json_: JsonOpt = False) -> None:
     """Syllabus d'une matière : `myges syllabus 3` ou `myges syllabus anglais`."""
@@ -2151,6 +2364,26 @@ def _fetch(client: MyGES, state: dict[str, Any], now: datetime, full: bool) -> d
     return sections
 
 
+def _fetch_documents(username: str, *, quiet: bool) -> dict[str, Any] | None:
+    """Section « documents » relue sur le site (mot de passe enregistré seulement) ; None si
+    elle n'a pas pu l'être : l'instantané précédent est alors gardé, sans alerte."""
+    password = _current_password()
+    if not password:
+        return None
+    from .web import MyGESWeb
+
+    try:
+        with MyGESWeb(username, password) as web:
+            page = web.documents()
+    except (MyGESError, httpx.HTTPError) as exc:
+        # Le site web est plus fragile que l'API : son échec ne bloque pas les autres alertes.
+        _log(username, f"documents non relus : {exc}")
+        if not quiet:
+            err.print(f"[yellow]Documents de l'école non relus :[/] {escape(str(exc))}")
+        return None
+    return watch_mod.documents_section(page.period.label if page.period else None, page.documents)
+
+
 HISTORY_DAYS = 14
 
 
@@ -2189,6 +2422,9 @@ def _event_actions(changes: list[watch_mod.Change]) -> list[notify.Action]:
     if len(events) == 1 and serve.get("url"):
         actions.append({"type": "view", "label": "Voir sur myGES",
                         "url": f"https://myges.fr/common/event/{events[0]}"})  # fmt: skip
+    if any(c.kind == "document" for c in changes) and len(actions) < 3:  # ntfy : 3 boutons
+        actions.append({"type": "view", "label": "Documents",
+                        "url": "https://myges.fr/common/student-documents"})  # fmt: skip
     return actions
 
 
@@ -2302,7 +2538,8 @@ def watch(
         ),
     ] = None,
 ) -> None:
-    """Signaler les nouveautés : supports de cours, notes, absences, agenda.
+    """Signaler les nouveautés : supports de cours, notes, absences, agenda, documents de
+    l'école (ces derniers si le mot de passe est enregistré).
 
     Les nouveautés sont envoyées aux canaux configurés avec `myges notify add`. Le premier
     passage enregistre seulement l'état. `myges watch --install` le lance automatiquement.
@@ -2379,6 +2616,11 @@ def _watch_pass(username: str, path: Path, *, quiet: bool, no_notify: bool) -> N
         err.print(f"[red]Erreur :[/] {escape(str(exc))}")
         raise typer.Exit(1) from exc
 
+    if full:
+        documents = _fetch_documents(username, quiet=quiet)
+        if documents is not None:
+            sections["documents"] = documents
+
     state["expired_notified"] = False
     if state.get("failures", {}).get("alerted") and not no_notify:
         _broadcast("myGES : alertes rétablies", "✅ myGES est de nouveau joignable.")
@@ -2389,9 +2631,14 @@ def _watch_pass(username: str, path: Path, *, quiet: bool, no_notify: bool) -> N
         state["snapshot"] = current
         _write_state(path, state)
         _log(username, "état initial enregistré")
+        school = (
+            f"{len(current['documents']['items'])} documents de l'école, "
+            if "documents" in current
+            else ""
+        )
         console.print(
             f"État initial enregistré ({len(current.get('grades', {}))} matières notées, "
-            f"{sum(len(f['items']) for f in current['files'].values())} supports, "
+            f"{sum(len(f['items']) for f in current['files'].values())} supports, {school}"
             f"{len(current.get('agenda', {}))} cours à venir). "
             "Les prochains passages signaleront les nouveautés."
         )
@@ -2455,7 +2702,8 @@ def _watch_status(username: str) -> None:
         console.print("Canaux : [yellow]aucun[/] — `myges notify add`")
     if _current_password() is None:
         console.print("Session : [yellow]mot de passe non enregistré[/] (alertes coupées à "
-                      "l'expiration, ~6 jours) — `myges login --save-password`")  # fmt: skip
+                      "l'expiration, ~6 jours ; documents de l'école non surveillés) — "
+                      "`myges login --save-password`")  # fmt: skip
     queued = sum(len(v) for v in state.get("outbox", {}).values())
     if queued:
         console.print(f"En attente d'envoi : [yellow]{queued}[/] nouveauté(s)")
@@ -2863,10 +3111,10 @@ def _summary_text(client: MyGES, username: str, days: int) -> tuple[str, str]:
     state = _load_state(_state_path(username)) or {}
     since = _ms(now - timedelta(days=7))
     recent = [h for h in state.get("history", []) if h["at"] >= since
-              and h["kind"] in ("grade", "file", "absence")]  # fmt: skip
+              and h["kind"] in ("grade", "file", "document", "absence")]  # fmt: skip
     if recent:
         lines.append("🆕 Cette semaine")
-        icons = {"grade": "📊", "file": "📄", "absence": "🚫"}
+        icons = {"grade": "📊", "file": "📄", "document": "📑", "absence": "🚫"}
         lines += [f"  {icons[h['kind']]} {h['text']}" for h in recent]
     return f"myGES : ta semaine (jusqu'au {_fmt_dt(end, '%d/%m')})", "\n".join(lines)
 

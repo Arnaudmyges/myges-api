@@ -34,7 +34,7 @@ Pour Claude sur le **web** et le **mobile**, voir plus bas : connecteur distant.
 
 ## Ce que Claude peut faire
 
-34 outils. **Lecture** (rien ne change, ni sur myGES ni sur la machine) :
+36 outils. **Lecture** (rien ne change, ni sur myGES ni sur la machine) :
 
 | Domaine | Outils |
 | --- | --- |
@@ -42,6 +42,7 @@ Pour Claude sur le **web** et le **mobile**, voir plus bas : connecteur distant.
 | Emploi du temps | `agenda`, `next_class` (salles, horaires, intervenant ; filtre par cours) |
 | Notes | `grades` (moyennes par matière, par bloc, générale), `simulate_average` (« et si j'avais 14 en anglais ? »), `grade_needed` (« quelle note pour avoir 12 ? »), `absences` |
 | Matières | `courses`, `syllabus`, `course_files` (supports déposés) |
+| Documents de l'école | `school_documents` (calendriers, partiels, électifs, règlements… ; mot de passe enregistré nécessaire) |
 | Personnes | `teachers` (avec leurs matières), `classmates` |
 | Projets, TP | `projects`, `practicals` (dont les livrables déposés par votre groupe), `next_deadlines`, `project_messages` (chat du groupe) |
 | Vie de campus | `events`, `pending_registrations`, `news`, `read_news`, `announcements` |
@@ -49,7 +50,8 @@ Pour Claude sur le **web** et le **mobile**, voir plus bas : connecteur distant.
 
 **Fichiers sur la machine** (rien ne change sur myGES) : `download_course_files`,
 `download_project_files` (pièces jointes et livrables de votre groupe, dans `~/myges` par
-défaut), `export_agenda_ics`,
+défaut), `download_school_documents` (dans `~/myges/Documents de l'école`),
+`export_agenda_ics`,
 `cancel_pending_registration`, et `draft_email` : un **brouillon** dans Outlook sur le
 web, rien ne part sans votre clic sur « Envoyer » (sans navigateur, Claude donne le lien).
 

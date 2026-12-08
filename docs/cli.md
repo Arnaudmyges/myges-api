@@ -68,6 +68,25 @@ myges files --download ~/cours   # … ou ailleurs ; relancer ne récupère que 
 myges syllabus anglais
 ```
 
+### Documents de l'école
+
+La page « Documents » de myges.fr (calendrier de l'année, tableaux des partiels, électifs,
+règlements, informations apprentis, certificat de scolarité…) n'a pas d'équivalent dans
+l'API : `documents` passe par le site web, qui demande le **mot de passe** (enregistré avec
+`myges login --save-password`, sinon demandé à chaque fois).
+
+```bash
+myges documents                       # documents de la période en cours
+myges documents partiels              # filtre sur la catégorie et l'intitulé
+myges documents --periods             # périodes disponibles (années, semestres)
+myges documents -p "2025-2026 semestre 3"
+myges documents --download ~/cours/ecole   # un dossier par catégorie ; relancer ne prend
+                                           # que les nouveaux et ceux mis à jour
+```
+
+Les certificats de scolarité à partir de 2025-2026 sont sur un autre site (Skolae, bouton
+de la page myges.fr) : `documents` ne les récupère pas.
+
 Une matière se désigne par son **numéro `#`** (affiché dans `courses`, `grades`, `files`,
 `agenda`, `projects`…), **une partie de son nom** (`anglais`, `"algo python"`, casse et
 accents ignorés) ou son **`rc_id`**. Si plusieurs matières correspondent, la commande les

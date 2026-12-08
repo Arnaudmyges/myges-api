@@ -42,6 +42,7 @@ myges next                   # ton prochain cours, salle, prof
 myges agenda                 # la semaine
 myges grades                 # tes notes
 myges files --download       # tous les supports de cours, rangés par matière
+myges documents partiels     # documents de l'école : partiels, calendrier, règlements…
 myges teachers --mail python # écrire à ton prof de Python (brouillon Outlook)
 myges --help                 # tout le reste
 ```
@@ -84,7 +85,9 @@ nouveaux supports.
 <summary><b>Comment être prévenu d'une nouvelle note ou d'un nouveau support ?</b></summary>
 
 `myges notify add ntfy` (ou Discord, e-mail) puis `myges watch --install` : les nouveaux
-supports arrivent en moins de 5 minutes.
+supports arrivent en moins de 5 minutes. Avec le mot de passe enregistré
+(`myges login --save-password`), les nouveaux documents de l'école (tableau des partiels,
+calendrier…) sont aussi signalés.
 </details>
 
 <details>

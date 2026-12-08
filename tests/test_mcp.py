@@ -97,6 +97,7 @@ LOCAL_WRITES = {
     "cancel_pending_registration",
     "download_course_files",
     "download_project_files",
+    "download_school_documents",
     "export_agenda_ics",
 }
 

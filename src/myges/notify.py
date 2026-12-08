@@ -28,6 +28,7 @@ _ICONS = {
     "grade": "📊",
     "absence": "🚫",
     "file": "📄",
+    "document": "📑",
     "agenda_added": "📅",
     "agenda_removed": "❌",
     "agenda_moved": "🔁",

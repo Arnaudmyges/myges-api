@@ -121,7 +121,7 @@ Observé en réel à l'ouverture des inscriptions du « Cloud Day » (12:00) :
   Un projet peut avoir plusieurs étapes portant le même numéro et le même type.
 - `myges.fr/common/student-documents` (certificat de scolarité, calendriers, électifs,
   documents apprentis…) : aucun équivalent dans l'API parmi 43 noms testés. Ces documents
-  ne sont accessibles que par le site web (session CAS).
+  ne sont accessibles que par le site web (session CAS). Voir 2026-12-08.
 
 ## 2026-10-17 — Chat des groupes de projet
 
@@ -170,3 +170,25 @@ Observé en réel à l'ouverture des inscriptions du « Cloud Day » (12:00) :
   `Content-Type: application/json` erroné que les autres fichiers, sans `Content-Disposition`.
 - Taille maximale annoncée : 300 Mo. Un nom de fichier sans extension, ou avec une extension
   de plus de 10 caractères, est refusé par le navigateur avant tout envoi.
+
+## 2026-12-08 — Page « Documents » du site (`/common/student-documents`)
+
+Lue par la session CAS de `web.py` (mot de passe obligatoire, comme le dépôt de livrables) :
+
+- Simple `GET` : la page arrive avec le tableau de la période la plus récente
+  (`documentForm:annualDocWidget:yearDocumentsTable`). Une ligne = catégorie, « Mis à jour
+  le » (`04/09/2026 13h34`, heure de Paris), intitulé, lien.
+- Les liens sont directs : `https://ges-dl.kordis.fr/private/<jeton>`. Le jeton est **stable
+  d'une session à l'autre** (vérifié sur deux sessions) ; la photo de profil est servie de la
+  même façon (`userinfo:photo`, hors du tableau).
+- `ges-dl.kordis.fr` est un autre service du même CAS : sans session, `302` vers
+  `ges-cas.kordis.fr/login?service=…ges-dl…` ; avec la session CAS déjà ouverte, le ticket
+  est délivré sans formulaire et on revient au fichier. Réponse : `Content-Type` exact
+  (`application/pdf`), `Content-Disposition: attachment; filename="…"` en UTF-8 brut.
+- Menu « Documents de » (`documentForm:j_idtNNN:periodSelect`) : une `option` par période
+  (année, classe, semestre ; 6 pour un 3ᵉ année). Changer de période = requête JSF partielle
+  (`javax.faces.behavior.event=valueChange`, `render` = l'id du tableau) qui ne renvoie que
+  le tableau.
+- Certificat de scolarité 2024-2025 : lien `/documents/student/2024/school-certificate-view/pdf`
+  (PDF). À partir de 2025-2026, le bouton ouvre un autre site (`skolae.myintranet.online`),
+  non exploré.

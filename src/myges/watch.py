@@ -1,8 +1,8 @@
 """Détection des nouveautés entre deux passages de ``myges watch``.
 
 Un *instantané* résume ce qui intéresse l'étudiant (notes, absences, supports de cours,
-agenda proche) sous une forme JSON stable. :func:`diff` compare deux instantanés et
-renvoie les changements à notifier. Aucune requête réseau ici : tout est testable sur
+agenda proche, documents de l'école) sous une forme JSON stable. :func:`diff` compare deux
+instantanés et renvoie les changements à notifier. Aucune requête réseau ici : tout est testable sur
 des données en mémoire.
 """
 
@@ -23,7 +23,8 @@ AGENDA_HORIZON = timedelta(days=14)
 
 @dataclass(frozen=True)
 class Change:
-    # grade | absence | file | agenda_added | agenda_removed | agenda_moved | event_new | reminder
+    # grade | absence | file | document | agenda_added | agenda_removed | agenda_moved
+    # | event_new | reminder
     kind: str
     text: str
     event_id: int | None = None  # événement concerné : boutons « S'inscrire » / « Voir »
@@ -93,6 +94,24 @@ def events_section(events: Sequence[CampusEvent], now: datetime) -> dict[str, An
     }
 
 
+def documents_section(period: str | None, documents: Sequence[Any]) -> dict[str, Any]:
+    """Documents de l'école (page « Documents » de myges.fr) pour la période affichée.
+
+    ``documents`` : des :class:`myges.web.SchoolDocument`, rangés par jeton de lien (stable
+    d'une session à l'autre ; un fichier remplacé en reçoit un nouveau)."""
+    return {
+        "period": period,
+        "items": {
+            d.doc_id: {
+                "category": d.category,
+                "title": d.title,
+                "updated": _ms(d.updated) if d.updated else None,
+            }
+            for d in documents
+        },
+    }
+
+
 def snapshot(
     grades: Sequence[Grade],
     absences: Sequence[Absence],
@@ -133,11 +152,22 @@ def stabilize(
         pairs.append(
             (f"files:{rc_id}", old.get("items"), (new_files.get(rc_id) or {}).get("items"), rc_id)
         )
+    if "documents" in current:
+        pairs.append(
+            (
+                "documents",
+                (previous.get("documents") or {}).get("items"),
+                (current.get("documents") or {}).get("items"),
+                None,
+            )
+        )
     for key, before, after, rc_id in pairs:
         if before and not after:
             streaks[key] = streaks.get(key, 0) + 1
             if streaks[key] < EMPTY_CONFIRM:
-                if rc_id is None:
+                if key == "documents":
+                    result[key] = previous["documents"]
+                elif rc_id is None:
                     result[key] = before
                 else:
                     new_files[rc_id] = old_files[rc_id]
@@ -153,6 +183,7 @@ def diff(old: Snapshot, new: Snapshot, tz: Any = timezone.utc) -> list[Change]:
     changes += _grade_changes(old.get("grades", {}), new.get("grades", {}))
     changes += _absence_changes(old.get("absences", []), new.get("absences", []), tz)
     changes += _file_changes(old.get("files", {}), new.get("files", {}))
+    changes += _document_changes(old, new)
     changes += _agenda_changes(old, new, tz)
     changes += _event_changes(old, new, tz)
     return changes
@@ -229,6 +260,35 @@ def _file_changes(old: dict[str, Any], new: dict[str, Any]) -> Iterable[Change]:
         for oc_id, filename in now["items"].items():
             if oc_id not in known:
                 yield Change("file", f"Nouveau support en {now['course']} : {filename}")
+
+
+def _document_changes(old: Snapshot, new: Snapshot) -> Iterable[Change]:
+    if not old.get("documents") or "documents" not in new:
+        return  # première lecture (ou section non relue à ce passage) : rien n'est « nouveau »
+    before, after = old["documents"], new["documents"]
+    if before.get("period") != after.get("period"):
+        # Nouveau semestre : tout le tableau change, une seule annonce plutôt que 40.
+        count = len(after.get("items", {}))
+        yield Change(
+            "document",
+            f"Documents de l'école : nouvelle période « {after.get('period')} » "
+            f"({count} document{'s' if count > 1 else ''})",
+        )
+        return
+    known = before.get("items", {})
+    current = after.get("items", {})
+    # Un fichier remplacé change de jeton : même catégorie et même intitulé qu'un document
+    # disparu, c'est une mise à jour et non un nouveau document.
+    gone = {(d["category"], d["title"]) for k, d in known.items() if k not in current}
+    for doc_id, doc in current.items():
+        label = f"({doc['category'].capitalize()}) : {doc['title']}"
+        if doc_id not in known:
+            if (doc["category"], doc["title"]) in gone:
+                yield Change("document", f"Document mis à jour {label}")
+            else:
+                yield Change("document", f"Nouveau document {label}")
+        elif doc["updated"] and doc["updated"] != known[doc_id].get("updated"):
+            yield Change("document", f"Document mis à jour {label}")
 
 
 def _agenda_changes(old: Snapshot, new: Snapshot, tz: Any) -> Iterable[Change]:
